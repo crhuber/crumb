@@ -40,7 +40,7 @@ func Run(ctx context.Context, profile string, cfg *config.ProfileConfig, b backe
 		return Result{}, fmt.Errorf("failed to authenticate with sync server: %w", err)
 	}
 
-	local, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	local, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return Result{}, fmt.Errorf("failed to load local secrets: %w", err)
 	}
@@ -54,7 +54,7 @@ func Run(ctx context.Context, profile string, cfg *config.ProfileConfig, b backe
 	if err != nil {
 		return Result{}, err
 	}
-	base, err := storage.DecryptSecrets(baseBlob, cfg.PrivateKeyPath)
+	base, err := storage.DecryptSecrets(baseBlob, cfg.CrumbKeyPath)
 	if err != nil {
 		return Result{}, fmt.Errorf("failed to decrypt local sync base: %w", err)
 	}
@@ -63,7 +63,7 @@ func Run(ctx context.Context, profile string, cfg *config.ProfileConfig, b backe
 	if err != nil {
 		return Result{}, fmt.Errorf("failed to fetch remote secrets: %w", err)
 	}
-	remote, err := storage.DecryptSecrets(remoteBlob, cfg.PrivateKeyPath)
+	remote, err := storage.DecryptSecrets(remoteBlob, cfg.CrumbKeyPath)
 	if err != nil {
 		return Result{}, fmt.Errorf("failed to decrypt remote secrets (do you have the right key?): %w", err)
 	}
@@ -89,11 +89,11 @@ func Run(ctx context.Context, profile string, cfg *config.ProfileConfig, b backe
 	}
 	result.LocalVersion = newVersion
 
-	if err := storage.SaveSecrets(merged, cfg.PublicKeyPath, b); err != nil {
+	if err := storage.SaveSecrets(merged, cfg.CrumbKeyPath, b); err != nil {
 		return Result{}, fmt.Errorf("failed to write merged secrets locally: %w", err)
 	}
 
-	finalBlob, err := storage.EncryptSecrets(merged, cfg.PublicKeyPath)
+	finalBlob, err := storage.EncryptSecrets(merged, cfg.CrumbKeyPath)
 	if err != nil {
 		return Result{}, fmt.Errorf("failed to re-encrypt merged secrets for sync base: %w", err)
 	}
@@ -120,7 +120,7 @@ func pushWithRetry(
 	base, local, merged storage.SecretStore, result *Result,
 ) (newVersion int, finalMerged storage.SecretStore, err error) {
 	for attempt := 1; attempt <= maxPushAttempts; attempt++ {
-		encrypted, encErr := storage.EncryptSecrets(merged, cfg.PublicKeyPath)
+		encrypted, encErr := storage.EncryptSecrets(merged, cfg.CrumbKeyPath)
 		if encErr != nil {
 			return 0, nil, fmt.Errorf("failed to encrypt merged secrets: %w", encErr)
 		}
@@ -138,7 +138,7 @@ func pushWithRetry(
 			return 0, nil, fmt.Errorf("sync server keeps moving out from under us; please re-run 'crumb sync'")
 		}
 
-		freshRemote, decErr := storage.DecryptSecrets(conflict.Blob, cfg.PrivateKeyPath)
+		freshRemote, decErr := storage.DecryptSecrets(conflict.Blob, cfg.CrumbKeyPath)
 		if decErr != nil {
 			return 0, nil, fmt.Errorf("failed to decrypt remote secrets during conflict retry: %w", decErr)
 		}

@@ -9,3 +9,7 @@ crumb
 # crumbd
 crumbd/crumbd
 crumbd/crumbd.db*
+
+# crumb private keys
+crumb.key
+crumb-*.key

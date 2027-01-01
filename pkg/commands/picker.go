@@ -16,7 +16,7 @@ func pickSecretPath(cmd *cli.Command) (string, error) {
 		return "", err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return "", err
 	}

@@ -13,6 +13,7 @@ import (
 
 	"crumb/pkg/backend"
 	"crumb/pkg/config"
+	"crumb/pkg/crypto"
 	"crumb/pkg/sync"
 )
 
@@ -69,6 +70,11 @@ func SyncInitCommand(ctx context.Context, cmd *cli.Command) error {
 			"profile '%s' is already configured for sync (vault %s on %s); remove the 'sync' section from config.yaml first to re-init",
 			profile, pc.Sync.VaultID, pc.Sync.ServerURL,
 		)
+	}
+
+	// Check before registering anything on the server
+	if _, err := crypto.LoadKey(pc.CrumbKeyPath); err != nil {
+		return err
 	}
 
 	pubKeyLine, err := readTrimmedFile(pc.PublicKeyPath)
@@ -183,7 +189,8 @@ func SyncInviteCommand(ctx context.Context, cmd *cli.Command) error {
 
 	token := sync.EncodeInvite(pc.Sync.VaultID, code)
 	fmt.Printf("Invite (expires %s, max %d use(s)):\n\n  %s\n\n", expiresAt.Format(time.RFC3339), maxUses, token)
-	fmt.Println("On the other machine, run:")
+	fmt.Printf("First copy %s to the other machine over a secure channel (e.g. scp) and point its crumb_key_path at it.\n", pc.CrumbKeyPath)
+	fmt.Println("Then, on the other machine, run:")
 	fmt.Printf("  crumb sync init --server %s --invite %s\n", pc.Sync.ServerURL, token)
 
 	return nil

@@ -41,12 +41,12 @@ func SetupCommand(_ context.Context, cmd *cli.Command) error {
 		defaultPrivateKey = fmt.Sprintf("~/.ssh/%s", profile)
 	}
 
-	publicKeyPath, err := config.PromptForInput(fmt.Sprintf("Enter path to SSH public key (e.g., %s): ", defaultPublicKey))
+	publicKeyPath, err := config.PromptForInput(fmt.Sprintf("Enter path to SSH public key for sync login (e.g., %s): ", defaultPublicKey))
 	if err != nil {
 		return err
 	}
 
-	privateKeyPath, err := config.PromptForInput(fmt.Sprintf("Enter path to SSH private key (e.g., %s): ", defaultPrivateKey))
+	privateKeyPath, err := config.PromptForInput(fmt.Sprintf("Enter path to SSH private key for sync login (e.g., %s): ", defaultPrivateKey))
 	if err != nil {
 		return err
 	}
@@ -61,14 +61,20 @@ func SetupCommand(_ context.Context, cmd *cli.Command) error {
 	}
 
 	var profileConfig config.ProfileConfig
+	keyName, vaultName := "crumb.key", config.DefaultStorageFilename
+	if profile != "default" {
+		keyName = fmt.Sprintf("crumb-%s.key", profile)
+		vaultName = fmt.Sprintf("vault-%s.age", profile)
+	}
+	profileConfig.CrumbKeyPath = filepath.Join(configDir, keyName)
 	profileConfig.PublicKeyPath = publicKeyPath
 	profileConfig.PrivateKeyPath = privateKeyPath
 
 	var storagePath string
 	if profile == "default" {
-		storagePath = filepath.Join(os.Getenv("HOME"), ".config", "crumb", config.DefaultStorageFilename)
+		storagePath = filepath.Join(configDir, vaultName)
 	} else {
-		defaultStorage := fmt.Sprintf("~/.config/crumb/vault-%s.age", profile)
+		defaultStorage := "~/.config/crumb/" + vaultName
 		storagePath, err = config.PromptForInput(fmt.Sprintf("Enter storage file path (e.g., %s): ", defaultStorage))
 		if err != nil {
 			return err
@@ -87,6 +93,28 @@ func SetupCommand(_ context.Context, cmd *cli.Command) error {
 
 	profileConfig.Storage.Local = &config.LocalStorageConfig{Path: storagePath}
 	b := &backend.FileBackend{Path: storagePath}
+
+	// Never replace an existing vault with an empty one
+	exists, err := b.Exists()
+	if err != nil {
+		return fmt.Errorf("failed to check storage: %w", err)
+	}
+	if exists {
+		return fmt.Errorf("vault %s already exists; move it aside first if you really want to start over", storagePath)
+	}
+
+	// Reuse a key copied from another machine, otherwise generate one
+	if _, err := os.Stat(profileConfig.CrumbKeyPath); os.IsNotExist(err) {
+		if err := crypto.GenerateKey(profileConfig.CrumbKeyPath); err != nil {
+			return err
+		}
+		fmt.Printf("Generated crumb key: %s\nBack it up somewhere safe: without it your secrets cannot be recovered, and anyone who has it can read your vault.\n", profileConfig.CrumbKeyPath)
+	} else {
+		if _, err := crypto.LoadKey(profileConfig.CrumbKeyPath); err != nil {
+			return err
+		}
+		fmt.Printf("Using existing crumb key: %s\n", profileConfig.CrumbKeyPath)
+	}
 
 	// Load existing config or create new one
 	var cfg config.Config
@@ -109,7 +137,7 @@ func SetupCommand(_ context.Context, cmd *cli.Command) error {
 	}
 
 	// Create empty encrypted storage
-	if err := storage.CreateEmptyStorage(publicKeyPath, b); err != nil {
+	if err := storage.CreateEmptyStorage(profileConfig.CrumbKeyPath, b); err != nil {
 		return fmt.Errorf("failed to create secrets storage: %w", err)
 	}
 
@@ -150,7 +178,7 @@ func ListCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return err
 	}
@@ -213,7 +241,7 @@ func SetCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return err
 	}
@@ -231,7 +259,7 @@ func SetCommand(_ context.Context, cmd *cli.Command) error {
 
 	if expires != "" && cmd.Args().Len() == 1 && exists {
 		storage.SetSecretExpiry(secrets, keyPath, expires)
-		if err := storage.SaveSecrets(secrets, cfg.PublicKeyPath, b); err != nil {
+		if err := storage.SaveSecrets(secrets, cfg.CrumbKeyPath, b); err != nil {
 			return err
 		}
 		fmt.Printf("Successfully updated expiry for key: %s\n", keyPath)
@@ -271,7 +299,7 @@ func SetCommand(_ context.Context, cmd *cli.Command) error {
 		storage.SetSecret(secrets, keyPath, value)
 	}
 
-	if err := storage.SaveSecrets(secrets, cfg.PublicKeyPath, b); err != nil {
+	if err := storage.SaveSecrets(secrets, cfg.CrumbKeyPath, b); err != nil {
 		return err
 	}
 
@@ -307,7 +335,7 @@ func GetCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return err
 	}
@@ -367,7 +395,7 @@ func InfoCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return err
 	}
@@ -432,7 +460,7 @@ func DeleteCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return err
 	}
@@ -460,7 +488,7 @@ func DeleteCommand(_ context.Context, cmd *cli.Command) error {
 		return nil
 	}
 
-	if err := storage.SaveSecrets(secrets, cfg.PublicKeyPath, b); err != nil {
+	if err := storage.SaveSecrets(secrets, cfg.CrumbKeyPath, b); err != nil {
 		return err
 	}
 
@@ -489,7 +517,7 @@ func MoveCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return err
 	}
@@ -498,7 +526,7 @@ func MoveCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	if err := storage.SaveSecrets(secrets, cfg.PublicKeyPath, b); err != nil {
+	if err := storage.SaveSecrets(secrets, cfg.CrumbKeyPath, b); err != nil {
 		return err
 	}
 
@@ -555,7 +583,7 @@ func LoadCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return err
 	}
@@ -661,7 +689,7 @@ func ExportCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return err
 	}
@@ -771,7 +799,7 @@ func ImportCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return err
 	}
@@ -823,7 +851,7 @@ func ImportCommand(_ context.Context, cmd *cli.Command) error {
 		importedCount++
 	}
 
-	if err := storage.SaveSecrets(secrets, cfg.PublicKeyPath, b); err != nil {
+	if err := storage.SaveSecrets(secrets, cfg.CrumbKeyPath, b); err != nil {
 		return err
 	}
 

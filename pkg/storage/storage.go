@@ -25,7 +25,7 @@ type SecretEntry struct {
 type SecretStore map[string]SecretEntry
 
 // LoadSecrets loads and decrypts secrets from the given backend.
-func LoadSecrets(privateKeyPath string, b backend.Backend) (SecretStore, error) {
+func LoadSecrets(keyPath string, b backend.Backend) (SecretStore, error) {
 	exists, err := b.Exists()
 	if err != nil {
 		return nil, fmt.Errorf("failed to check storage: %w", err)
@@ -34,7 +34,7 @@ func LoadSecrets(privateKeyPath string, b backend.Backend) (SecretStore, error) 
 		return make(SecretStore), nil
 	}
 
-	identity, err := crypto.ParseSSHPrivateKey(privateKeyPath)
+	identity, err := crypto.LoadKey(keyPath)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +66,8 @@ func decodeSecrets(content string) (SecretStore, error) {
 }
 
 // SaveSecrets encrypts and saves secrets to the given backend.
-func SaveSecrets(secrets SecretStore, publicKeyPath string, b backend.Backend) error {
-	encryptedData, err := EncryptSecrets(secrets, publicKeyPath)
+func SaveSecrets(secrets SecretStore, keyPath string, b backend.Backend) error {
+	encryptedData, err := EncryptSecrets(secrets, keyPath)
 	if err != nil {
 		return err
 	}
@@ -78,8 +78,8 @@ func SaveSecrets(secrets SecretStore, publicKeyPath string, b backend.Backend) e
 // blob, without writing it to any Backend. Used by the sync client, which
 // exchanges blobs directly with a crumbd server rather than through a
 // Backend.
-func EncryptSecrets(secrets SecretStore, publicKeyPath string) ([]byte, error) {
-	recipient, err := crypto.ParseSSHPublicKey(publicKeyPath)
+func EncryptSecrets(secrets SecretStore, keyPath string) ([]byte, error) {
+	identity, err := crypto.LoadKey(keyPath)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func EncryptSecrets(secrets SecretStore, publicKeyPath string) ([]byte, error) {
 		return nil, fmt.Errorf("failed to serialize secrets: %w", err)
 	}
 
-	encryptedData, err := crypto.EncryptData(content, []age.Recipient{recipient})
+	encryptedData, err := crypto.EncryptData(content, []age.Recipient{identity.Recipient()})
 	if err != nil {
 		return nil, fmt.Errorf("failed to encrypt secrets: %w", err)
 	}
@@ -99,12 +99,12 @@ func EncryptSecrets(secrets SecretStore, publicKeyPath string) ([]byte, error) {
 
 // DecryptSecrets decrypts and parses an age-encrypted blob into a
 // SecretStore. A nil/empty blob decrypts to an empty store.
-func DecryptSecrets(encryptedData []byte, privateKeyPath string) (SecretStore, error) {
+func DecryptSecrets(encryptedData []byte, keyPath string) (SecretStore, error) {
 	if len(encryptedData) == 0 {
 		return make(SecretStore), nil
 	}
 
-	identity, err := crypto.ParseSSHPrivateKey(privateKeyPath)
+	identity, err := crypto.LoadKey(keyPath)
 	if err != nil {
 		return nil, err
 	}
@@ -118,13 +118,13 @@ func DecryptSecrets(encryptedData []byte, privateKeyPath string) (SecretStore, e
 }
 
 // CreateEmptyStorage creates an empty encrypted storage via the given backend.
-func CreateEmptyStorage(publicKeyPath string, b backend.Backend) error {
-	recipient, err := crypto.ParseSSHPublicKey(publicKeyPath)
+func CreateEmptyStorage(keyPath string, b backend.Backend) error {
+	identity, err := crypto.LoadKey(keyPath)
 	if err != nil {
 		return err
 	}
 
-	encryptedData, err := crypto.EncryptData("", []age.Recipient{recipient})
+	encryptedData, err := crypto.EncryptData("", []age.Recipient{identity.Recipient()})
 	if err != nil {
 		return fmt.Errorf("failed to encrypt empty secrets: %w", err)
 	}

@@ -117,7 +117,7 @@ func StorageShowCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return err
 	}
@@ -160,7 +160,7 @@ func StorageEditCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return err
 	}
@@ -209,7 +209,7 @@ func StorageEditCommand(_ context.Context, cmd *cli.Command) error {
 	}
 
 	// Save re-encrypted secrets
-	if err := storage.SaveSecrets(newSecrets, cfg.PublicKeyPath, b); err != nil {
+	if err := storage.SaveSecrets(newSecrets, cfg.CrumbKeyPath, b); err != nil {
 		return err
 	}
 

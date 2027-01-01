@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is **Crumb** - a Go-based CLI tool for secure secret management. It encrypts secrets using the `age` encryption library with SSH key pairs for authentication. The tool supports multi-profile configurations, allowing developers to maintain separate encrypted secret stores for different contexts (work, personal, projects).
+This is **Crumb** - a Go-based CLI tool for secure secret management. It encrypts secrets using the `age` encryption library with a native post-quantum key per profile; SSH key pairs are only used to authenticate with a `crumbd` sync server. The tool supports multi-profile configurations, allowing developers to maintain separate encrypted secret stores for different contexts (work, personal, projects).
 
 ## Core Architecture
 
@@ -12,7 +12,7 @@ This is **Crumb** - a Go-based CLI tool for secure secret management. It encrypt
 
 - **Modular package architecture**: Code organized into focused packages for maintainability
 - **CLI framework**: Uses `github.com/urfave/cli/v3` for command-line interface
-- **Encryption**: Uses `filippo.io/age` and `filippo.io/age/agessh` for SSH key-based encryption
+- **Encryption**: Uses `filippo.io/age` hybrid (post-quantum) keys; never encrypt to SSH keys
 - **Storage backend**: Pluggable Backend interface, currently backed by local files
 - **File locking**: Uses `golang.org/x/sys/unix` for safe concurrent access to local encrypted files
 - **Configuration**: YAML-based configuration using `gopkg.in/yaml.v3`
@@ -21,7 +21,7 @@ This is **Crumb** - a Go-based CLI tool for secure secret management. It encrypt
 
 - **`pkg/backend`**: Storage backend abstraction (`Backend` interface, `FileBackend`, factory)
 - **`pkg/config`**: Configuration management, validation, and file operations
-- **`pkg/crypto`**: SSH key validation, encryption/decryption, and file locking
+- **`pkg/crypto`**: crumb key loading/generation, SSH key validation, encryption/decryption, and file locking
 - **`pkg/storage`**: Secret storage, parsing, filtering, and data operations
 - **`pkg/commands`**: CLI command implementations and business logic
 - **`main.go`**: CLI setup and command routing
@@ -29,7 +29,7 @@ This is **Crumb** - a Go-based CLI tool for secure secret management. It encrypt
 ### Key Data Structures
 
 - `Config`: Main configuration with profile support (`~/.config/crumb/config.yaml`)
-- `ProfileConfig`: Individual profile settings (SSH keys, storage paths)
+- `ProfileConfig`: Individual profile settings (crumb key, SSH keys, storage paths)
 - `CrumbConfig`: Per-project configuration (`.crumb.yaml`) for export functionality
 
 ### Command Structure
@@ -96,7 +96,7 @@ task setup-dev
 The codebase uses a modular package approach with clear separation of concerns:
 - **Main CLI setup**: `main.go` - Command definitions and routing
 - **Configuration logic**: `pkg/config/` - Profile management, validation, file operations
-- **Cryptographic operations**: `pkg/crypto/` - SSH key handling, encryption, file locking
+- **Cryptographic operations**: `pkg/crypto/` - Key handling, encryption, file locking
 - **Storage operations**: `pkg/storage/` - Secret management, parsing, filtering
 - **Command implementations**: `pkg/commands/` - Business logic for all CLI commands
 
