@@ -2,17 +2,20 @@ package crypto
 
 import (
 	"bufio"
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
 	"filippo.io/age"
-	"filippo.io/age/agessh"
+	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 )
 
-// ValidateSSHKeys validates that the provided SSH key pair is valid and compatible
+// ValidateSSHKeys validates the SSH key pair used to authenticate with a
+// crumbd server. SSH keys are not used for encryption.
 func ValidateSSHKeys(publicKeyPath, privateKeyPath string) error {
 	// Check if files exist
 	if _, err := os.Stat(publicKeyPath); os.IsNotExist(err) {
@@ -35,9 +38,7 @@ func ValidateSSHKeys(publicKeyPath, privateKeyPath string) error {
 		return fmt.Errorf("public key must be of type ssh-rsa or ssh-ed25519")
 	}
 
-	// Try to parse the public key with agessh
-	_, err = agessh.ParseRecipient(publicKeyStr)
-	if err != nil {
+	if _, _, _, _, err := ssh.ParseAuthorizedKey([]byte(publicKeyStr)); err != nil {
 		return fmt.Errorf("failed to parse public key: %w", err)
 	}
 
@@ -47,9 +48,9 @@ func ValidateSSHKeys(publicKeyPath, privateKeyPath string) error {
 		return fmt.Errorf("failed to read private key: %w", err)
 	}
 
-	// Try to parse the private key with agessh
-	_, err = agessh.ParseIdentity(privateKeyData)
-	if err != nil {
+	// A passphrase-protected key is fine: sync prompts for it at login
+	var passphraseErr *ssh.PassphraseMissingError
+	if _, err := ssh.ParsePrivateKey(privateKeyData); err != nil && !errors.As(err, &passphraseErr) {
 		return fmt.Errorf("failed to parse private key: %w", err)
 	}
 
@@ -90,38 +91,53 @@ func DecryptData(encryptedData []byte, identity age.Identity) (string, error) {
 	return string(decryptedData), nil
 }
 
-// ParseSSHPublicKey reads and parses an SSH public key file, returning an age recipient
-func ParseSSHPublicKey(publicKeyPath string) (age.Recipient, error) {
-	// Read public key
-	publicKeyData, err := os.ReadFile(publicKeyPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read public key: %w", err)
+// LoadKey reads the crumb key: a native post-quantum age identity
+// (AGE-SECRET-KEY-PQ-1...), in the file format written by age-keygen.
+func LoadKey(keyPath string) (*age.HybridIdentity, error) {
+	if keyPath == "" {
+		return nil, fmt.Errorf("crumb_key_path is not set for this profile; secrets are no longer encrypted with SSH keys, see \"Migrating from SSH-encrypted vaults\" in the README")
 	}
 
-	// Parse public key as age recipient using agessh
-	recipient, err := agessh.ParseRecipient(strings.TrimSpace(string(publicKeyData)))
+	data, err := os.ReadFile(keyPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse public key as recipient: %w", err)
+		return nil, fmt.Errorf("failed to read crumb key: %w", err)
 	}
 
-	return recipient, nil
+	identities, err := age.ParseIdentities(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse crumb key %s: %w", keyPath, err)
+	}
+	if len(identities) != 1 {
+		return nil, fmt.Errorf("crumb key %s must contain exactly one key, found %d", keyPath, len(identities))
+	}
+	identity, ok := identities[0].(*age.HybridIdentity)
+	if !ok {
+		return nil, fmt.Errorf("crumb key %s is not a post-quantum age key (AGE-SECRET-KEY-PQ-1...)", keyPath)
+	}
+	return identity, nil
 }
 
-// ParseSSHPrivateKey reads and parses an SSH private key file, returning an age identity
-func ParseSSHPrivateKey(privateKeyPath string) (age.Identity, error) {
-	// Read private key
-	privateKeyData, err := os.ReadFile(privateKeyPath)
+// GenerateKey creates a new crumb key file. It never overwrites an existing
+// file, since losing a key makes everything encrypted to it unrecoverable.
+func GenerateKey(keyPath string) error {
+	identity, err := age.GenerateHybridIdentity()
 	if err != nil {
-		return nil, fmt.Errorf("failed to read private key: %w", err)
+		return fmt.Errorf("failed to generate crumb key: %w", err)
 	}
 
-	// Parse private key identity
-	identity, err := agessh.ParseIdentity(privateKeyData)
+	file, err := os.OpenFile(keyPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse private key: %w", err)
+		return fmt.Errorf("failed to create crumb key: %w", err)
 	}
+	defer file.Close()
 
-	return identity, nil
+	if _, err := fmt.Fprintf(file, "# crumb PRIVATE key: do not share or commit\n%s\n", identity); err != nil {
+		return fmt.Errorf("failed to write crumb key: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		return fmt.Errorf("failed to write crumb key: %w", err)
+	}
+	return nil
 }
 
 // WriteFileWithLock writes data to a file with exclusive locking to prevent concurrent access

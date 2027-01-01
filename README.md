@@ -4,7 +4,7 @@
 
 # Crumb - Secret Management Tool
 
-`crumb` is a command line tool designed to securely store, manage, and export API keys and secrets for developers. It uses `age` encryption with SSH public/private key pairs, storing secrets in a local encrypted file that can be synced across machines via a self-hosted `crumbd` server.
+`crumb` is a command line tool designed to securely store, manage, and export API keys and secrets for developers. It uses post-quantum `age` encryption, storing secrets in a local encrypted file that can be synced across machines via a self-hosted `crumbd` server.
 
 `crumb` is inspired by tools such as:
 
@@ -21,7 +21,7 @@
 but, designed for the non-enterprise developer without access to a cloud Secrets Manager, raft storage, etc. Crumb was born out of the need to be able to load secrets without leaving ecrets unencrypted on disk.
 
 ## How it works
-crumb keeps all your secrets inside a single file encryped with an ssh key.
+crumb keeps all your secrets inside a single file encrypted with a post-quantum [age](https://age-encryption.org) key, `crumb.key`.
 
 When getting on your secrets, crumb loads the file into memory, decrypts the payload, creates, retrieves or updates secrets, and, if necessary, encrypts the changes back to the store. Each secret is referenced by a path.
 
@@ -31,7 +31,7 @@ When getting on your secrets, crumb loads the file into memory, decrypts the pay
 # 1. Install crumb
 kelp add crhuber/crumb --install
 
-# 2. Initialize your secret store (uses your existing SSH keys)
+# 2. Initialize your secret store (generates your crumb.key)
 crumb setup
 
 # 3. Store a secret
@@ -50,7 +50,7 @@ crumb ls
 
 ## Features
 
-- **SSH Key Encryption/Decryption**: Securely encrypt your password storage file using SSH Keys
+- **Post-Quantum Encryption**: Your secrets file is encrypted with a native `age` key
 - **Multi-machine Sync**: Sync encrypted secrets between machines via a self-hosted `crumbd` server (`crumb sync`)
 - **Bulk Export**: Exports multiple secrets from an entire path like `/myapp/dev/`
 - **Multi-Profile Support**: Manage separate secret stores for work, personal, or different projects
@@ -82,12 +82,19 @@ crumb setup [--profile <profile-name>]
 
 #### Prerequisites
 
-Before running setup, you need to have SSH keys generated. If you don't have them, create them with:
+Setup asks for an SSH key pair, which is only used to log in to a `crumbd` sync server. If you don't have them, create them with:
 
 ```bash
 # For Ed25519 keys (recommended)
 ssh-keygen -t ed25519 -C "your_email@example.com"
 ```
+
+#### Your crumb key
+
+Setup generates the key that encrypts your vault at `~/.config/crumb/crumb.key` (`crumb-<profile>.key` for other profiles). If that file already exists, for example because you copied it from another machine, setup uses it instead.
+
+- **Back it up**, for example in a password manager. If you lose every copy, your secrets can't be recovered.
+- **Keep it private.** It has no passphrase, so anyone with this file and a copy of your vault can read every secret. Pushing `~/.config` to a dotfiles repo would leak both together, and pasting the key into a chat leaves it in the message history.
 
 #### Example Setup Sessions
 
@@ -431,7 +438,7 @@ Storage path cleared for profile: work (using default)
 
 ### Sync Commands
 
-The `sync` command group syncs a profile's secrets with a self-hosted [`crumbd`](crumbd/README.md) server, so the same profile can be used from multiple machines. See [crumbd's README](crumbd/README.md#how-sync-works) for how conflicts are resolved. All machines sharing a profile must use the same SSH keypair, since crumb encrypts to a single recipient key.
+The `sync` command group syncs a profile's secrets with a self-hosted [`crumbd`](crumbd/README.md) server, so the same profile can be used from multiple machines. See [crumbd's README](crumbd/README.md#how-sync-works) for how conflicts are resolved. All machines sharing a profile need the same `crumb.key`, so copy it over a secure channel such as `scp` before running `sync init` on a new machine. It is never sent to the server. SSH keys are only used to log in, so each machine can have its own.
 
 #### Sync Init
 
@@ -795,18 +802,20 @@ your-database-url
 ## Configuration
 
 
-`~/.config/crumb/config.yaml` - Stores profile configurations with SSH key paths and storage locations.
+`~/.config/crumb/config.yaml` - Stores profile configurations with key paths and storage locations. `crumb_key_path` is the key that encrypts the vault; the SSH key paths are only used to log in to `crumbd`.
 
 **Multi-profile structure:**
 ```yaml
 profiles:
   default:
+    crumb_key_path: ~/.config/crumb/crumb.key
     public_key_path: ~/.ssh/id_ed25519.pub
     private_key_path: ~/.ssh/id_ed25519
     storage:
       local:
         path: ~/.config/crumb/secrets
   work:
+    crumb_key_path: ~/.config/crumb/crumb-work.key
     public_key_path: ~/.ssh/work.pub
     private_key_path: ~/.ssh/work
     storage:
@@ -819,6 +828,30 @@ profiles:
 Each profile has its own encrypted storage file:
 - Default profile: `~/.config/crumb/secrets` (unless customized)
 - Named profiles: Configurable per profile (e.g., `~/.config/crumb/work-secrets`)
+
+### Migrating from SSH-encrypted vaults
+
+Older versions encrypted vaults with your SSH key. SSH keys [aren't safe against future quantum computers](https://age-encryption.org/pq-warning), so crumb now encrypts with its own key, `crumb.key`, and only uses SSH keys to log in to `crumbd`. Existing vaults must be converted once, using the [`age`](https://github.com/FiloSottile/age) CLI v1.4.0 or later.
+
+1. Run `crumb sync` on every machine with the old version, then stop using crumb until you're done.
+2. On one machine, convert the vault (adjust the paths to match your `config.yaml`):
+
+   ```bash
+   cd ~/.config/crumb
+   umask 077    # keep new files readable only by you
+   cp vault.age vault.age.bak
+   age-keygen -o crumb.key
+   age -d -i ~/.ssh/id_ed25519 vault.age.bak | age -e -i crumb.key -o vault.new
+   age -d -i crumb.key vault.new | wc -c    # must not be 0
+   mv vault.new vault.age
+   ```
+
+3. Install the new crumb, add `crumb_key_path: ~/.config/crumb/crumb.key` to the profile in `config.yaml`, and check that `crumb ls` lists everything.
+4. If you sync: remove the profile's `sync` section from `config.yaml`, then run `crumb sync init --server <url>` to create a new server vault from the converted one.
+5. On each other machine: install the new crumb, copy `crumb.key` over with `scp`, set `crumb_key_path`, move the old `vault.age` aside, remove the `sync` section, and join with `crumb sync init --server <url> --invite <token>`.
+6. Once every machine works, delete the `.bak` files, the old server vault and old backups. This can't be undone.
+
+Old copies stay readable with your SSH key. If one may have leaked (for example in a server backup or a dotfiles repo), rotate the secrets in it.
 
 ### User Preferences
 

@@ -1,13 +1,13 @@
 # crumbd
 
-`crumbd` is the self-hosted sync server for [crumb](../README.md). It stores one versioned, `age`-encrypted blob per **vault** (a vault corresponds to one crumb profile) and lets `crumb sync` push/pull it between machines. It never sees plaintext secrets — the client encrypts before uploading and decrypts after downloading — and authentication is via SSH-signature challenge/response, reusing the same SSH keypair crumb already uses to encrypt/decrypt secrets. No accounts, passwords, or extra credentials to manage.
+`crumbd` is the self-hosted sync server for [crumb](../README.md). It stores one versioned, `age`-encrypted blob per **vault** (a vault corresponds to one crumb profile) and lets `crumb sync` push/pull it between machines. It never sees plaintext secrets — the client encrypts before uploading and decrypts after downloading — and authentication is via SSH-signature challenge/response, using an SSH keypair; secrets are encrypted with a separate key, `crumb.key`, that never reaches the server. No accounts, passwords, or extra credentials to manage.
 
 This is a separate Go module from the `crumb` CLI (see the root `go.work`), so the CLI never pulls in `crumbd`'s SQLite driver, HTTP router, or rate-limiting dependencies.
 
 ## How it fits together
 
 - **Vault**: one encrypted blob + version counter. One vault per crumb profile you want to sync.
-- **Device**: an SSH public key registered against a vault. Because crumb encrypts to a single recipient key, every machine syncing the same profile shares the same keypair — re-registering an already-known key against a vault is a no-op, not an error.
+- **Device**: an SSH public key registered against a vault. Each machine can use its own keypair, but every machine syncing a profile needs the same `crumb.key` to decrypt it. Re-registering an already-known key against a vault is a no-op, not an error.
 - **Invite**: a one-time code (from `crumb sync invite`) that lets a second device join a vault without an existing device having to approve it separately.
 
 ## What is a vault?
@@ -31,7 +31,7 @@ A vault is the top-level thing `crumbd` stores: one database row holding exactly
 3. **Push** the (possibly merged) result as a compare-and-swap: `PUT /vaults/{id}/blob` with the version the client started from. If the vault moved again in that instant, the server replies `409` with its current version/blob, and the client re-merges and retries (up to 3 times).
 4. **Write back** the merged secrets to local storage, so `get`/`list`/`export` on that machine reflect the result immediately.
 
-All of this happens with the blob already encrypted — `crumbd` receives and returns opaque ciphertext throughout; the merge itself happens client-side after decrypting with the profile's SSH key.
+All of this happens with the blob already encrypted — `crumbd` receives and returns opaque ciphertext throughout; the merge itself happens client-side after decrypting with the profile's `crumb.key`.
 
 ## How invites work
 
@@ -41,7 +41,7 @@ An invite is how a second machine joins an existing vault, with no user accounts
 2. Because joining is scoped to one vault (`POST /vaults/{vault_id}/devices`), the CLI bundles the vault id and the code into a single `<vault_id>.<code>` token, so there's one string to copy to the other machine instead of two separate flags.
 3. `crumb sync init --server <url> --invite <token>` on the new machine splits that token apart and presents the code to the join endpoint along with its own public key.
 4. The server consumes the code with one atomic conditional update — succeeds only if it exists for that vault, isn't revoked, hasn't expired, and is under `max_uses`. Any failure returns the same generic "invalid or expired invite" error regardless of which condition failed, so a guesser can't use the response to narrow down a valid code. On success, the new device is registered **approved** immediately — no separate manual-approval step.
-5. Because crumb encrypts to a single recipient key, every machine syncing one profile presents the *same* SSH fingerprint. If a device with that fingerprint is already registered on the vault, joining is a no-op that returns the existing device without touching the invite at all — so re-running `sync init --invite` on an already-joined machine doesn't burn a use.
+5. If a device with the same SSH fingerprint is already registered on the vault, joining is a no-op that returns the existing device without touching the invite at all — so re-running `sync init --invite` on an already-joined machine doesn't burn a use.
 
 ## Quick start (local)
 
@@ -172,7 +172,7 @@ sudo systemctl start crumbd
 - Set `registration_mode: token` (or `closed` once your vaults exist) unless you genuinely want the server open to anyone who can reach it.
 - Invite codes and session tokens are stored only as SHA-256 hashes; the plaintext is shown to the client exactly once.
 - A device's SSH signature is verified over a domain-separated payload (`crumbd-auth-v1|<vault_id>|<nonce>`), not the raw nonce, so it can't be confused with a signature made for anything else (SSH login, commit signing, etc.).
-- Revoking a device immediately deletes its sessions; it does not retroactively remove data it already contributed to the blob.
+- Revoking a device immediately deletes its sessions; it does not retroactively remove data it already contributed to the blob, and the device still holds `crumb.key`. If a machine is lost or stolen, create a new key and vault, and rotate the secrets.
 
 ## API reference
 

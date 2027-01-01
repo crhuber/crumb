@@ -94,7 +94,7 @@ func CpCommand(_ context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	secrets, err := storage.LoadSecrets(cfg.PrivateKeyPath, b)
+	secrets, err := storage.LoadSecrets(cfg.CrumbKeyPath, b)
 	if err != nil {
 		return err
 	}

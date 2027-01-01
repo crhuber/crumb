@@ -44,7 +44,8 @@ type SyncConfig struct {
 
 // ProfileConfig represents a single profile configuration
 type ProfileConfig struct {
-	PublicKeyPath  string        `yaml:"public_key_path"`
+	CrumbKeyPath   string        `yaml:"crumb_key_path"`  // age key that encrypts the vault
+	PublicKeyPath  string        `yaml:"public_key_path"` // SSH keypair, only for crumbd login
 	PrivateKeyPath string        `yaml:"private_key_path"`
 	Storage        StorageConfig `yaml:"storage"`
 	Sync           *SyncConfig   `yaml:"sync,omitempty"`
@@ -90,6 +91,7 @@ func LoadConfig(profile string) (*ProfileConfig, error) {
 	// Check for profile
 	if config.Profiles != nil {
 		if profileConfig, exists := config.Profiles[profile]; exists {
+			profileConfig.CrumbKeyPath = ExpandTilde(profileConfig.CrumbKeyPath)
 			return &profileConfig, nil
 		}
 	}
